@@ -181,6 +181,10 @@ export interface ModelVersion {
   weights_sha256: string
   config: Record<string, unknown>
   metrics?: Record<string, unknown> | null
+  regression?: { result?: string; comparable_split?: boolean } | null
+  metrics_source?: 'registration' | 'platform_eval'
+  evaluated_at?: string | null
+  evaluation_job_id?: string | null
   status: ModelVersionStatus
   created_at?: string
 }
@@ -294,6 +298,12 @@ export interface ScreenTask {
   study_status?: string
   claimed_at?: string | null
   finished_at?: string | null
+  overdue_at?: string | null
+  returned_by?: string | null
+  returned_at?: string | null
+  return_reason?: string | null
+  follow_up?: 're_infer' | 'manual' | 'transfer' | null
+  return_count?: number
   created_at?: string
 }
 
@@ -331,9 +341,52 @@ export interface Report {
   reviewer?: UserRef | null
   version: number
   signed_at?: string | null
+  review_comment?: string | null
+  rejected_at?: string | null
+  voided_at?: string | null
+  voided_by?: string | null
+  void_reason?: string | null
+  previous_report_id?: string | null
   pdf_url?: string | null
   created_at?: string
   updated_at?: string
+}
+
+export interface NotificationItem {
+  id: string
+  user_id: string
+  type: string
+  title: string
+  body?: string | null
+  object_type?: string
+  object_id?: string
+  link?: string | null
+  read_at?: string | null
+  created_at?: string
+}
+
+export interface TodoItem {
+  type: string
+  id: string
+  object_type?: string
+  link: string
+}
+
+export interface QualityFraction {
+  numerator: number
+  denominator: number
+  rate: number
+}
+
+export interface QualityStats {
+  annotation_rejection: QualityFraction
+  report_rejection: QualityFraction
+  preannotation_adoption: QualityFraction
+  arbitration: QualityFraction
+  overdue_tasks: number
+  screen_returns: number
+  average_screen_returns: number
+  definition: string
 }
 
 export interface ReportTemplate {

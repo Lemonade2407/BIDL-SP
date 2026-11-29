@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import {
   ArrowRight, Cpu, DataLine, DocumentChecked, EditPen, Files, Picture, Refresh, Timer, View
 } from '@element-plus/icons-vue'
-import type { StatsOverview } from '@/types'
+import type { StatsOverview, TodoItem } from '@/types'
 import * as api from '@/api'
 import { useAuthStore } from '@/stores/auth'
 
@@ -12,41 +12,40 @@ const router = useRouter()
 const auth = useAuthStore()
 const stats = ref<StatsOverview | null>(null)
 const loading = ref(false)
-const todo = ref({ screeningPending: 0, screeningMine: 0, annotationReview: 0, annotationMine: 0 })
+const todos = ref<TodoItem[]>([])
 
-const canScreen = computed(() => auth.hasAny('screener', 'admin'))
-const canAnnotate = computed(() => auth.hasAny('annotator', 'admin', 'reviewer'))
+const canScreen = computed(() => auth.hasAny('screener', 'admin', 'reviewer'))
 
-const todoItems = computed(() => {
-  const items: { label: string; count: number; path: string }[] = []
-  if (canScreen.value) {
-    items.push({ label: '待领取检查', count: todo.value.screeningPending, path: '/screening/worklist' })
-    items.push({ label: '我的进行中检查', count: todo.value.screeningMine, path: '/screening/worklist' })
-  }
-  if (canAnnotate.value) {
-    items.push({ label: '待审核标注', count: todo.value.annotationReview, path: '/annotation/tasks' })
-    items.push({ label: '我的标注任务', count: todo.value.annotationMine, path: '/annotation/tasks' })
-  }
-  return items
-})
-
-async function total(promise: Promise<unknown>) {
-  try {
-    const resp = await promise as { meta?: { total?: number } }
-    return resp.meta?.total ?? 0
-  } catch {
-    return 0
-  }
+const todoKindLabel: Record<string, string> = {
+  'annotation.pending_review': '待审核标注',
+  'report.pending_sign': '待签发报告',
+  'screen.returned': '被退回检查',
+  'task.failed': '失败任务'
 }
 
+const todoItems = computed(() =>
+  Object.entries(todoKindLabel)
+    .filter(([type]) => canScreen.value || type !== 'screen.returned')
+    .map(([type, label]) => ({
+      type,
+      label,
+      count: todos.value.filter((item) => item.type === type).length,
+      path: todos.value.find((item) => item.type === type)?.link ?? {
+        'annotation.pending_review': '/annotation/tasks',
+        'report.pending_sign': '/reports',
+        'screen.returned': '/screening/worklist',
+        'task.failed': '/models'
+      }[type] as string
+    }))
+)
+
 async function loadTodos() {
-  const [pending, mine, review, annotate] = await Promise.all([
-    canScreen.value ? total(api.getScreenTasks({ status: 'pending', page_size: 1 })) : 0,
-    canScreen.value ? total(api.getScreenTasks({ status: 'in_progress', assignee: 'me', page_size: 1 })) : 0,
-    canAnnotate.value ? total(api.getAnnotationTasks({ status: 'submitted', page_size: 1 })) : 0,
-    canAnnotate.value ? total(api.getAnnotationTasks({ status: 'in_progress', assignee: 'me', page_size: 1 })) : 0
-  ])
-  todo.value = { screeningPending: pending, screeningMine: mine, annotationReview: review, annotationMine: annotate }
+  try {
+    const resp = await api.getTodos() as { data: { items: TodoItem[] } }
+    todos.value = resp.data.items
+  } catch {
+    todos.value = []
+  }
 }
 
 const cards = [
@@ -143,13 +142,32 @@ function fmtReview() {
       </el-col>
     </el-row>
 
-    <el-card v-if="todoItems.length" shadow="never" class="todo-card">
-      <template #header>我的待办</template>
+    <el-card v-if="todos.length" shadow="never" class="todo-card">
+      <template #header>我的待办 · 共 {{ todos.length }} 项</template>
       <div class="todo-grid">
-        <button v-for="t in todoItems" :key="t.label" class="todo-item" type="button" @click="router.push(t.path)">
+        <button
+          v-for="t in todoItems.filter((item) => item.count)"
+          :key="t.label"
+          class="todo-item"
+          type="button"
+          @click="router.push(t.path)"
+        >
           <span class="todo-num">{{ t.count }}</span>
           <span class="todo-label">{{ t.label }}</span>
           <el-icon class="arrow"><ArrowRight /></el-icon>
+        </button>
+      </div>
+      <div class="todo-list">
+        <button
+          v-for="item in todos.slice(0, 6)"
+          :key="`${item.type}-${item.id}`"
+          class="todo-row"
+          type="button"
+          @click="router.push(item.link)"
+        >
+          <span class="todo-kind">{{ todoKindLabel[item.type] ?? item.type }}</span>
+          <span class="todo-link">{{ item.link }}</span>
+          <el-icon><ArrowRight /></el-icon>
         </button>
       </div>
     </el-card>
@@ -242,6 +260,26 @@ function fmtReview() {
 
 .todo-card { margin-bottom: 16px; }
 .todo-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+
+.todo-list { margin-top: 12px; border-top: 1px dashed #e4efec; padding-top: 10px; }
+
+.todo-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 12px;
+  text-align: left;
+}
+
+.todo-row:hover { color: var(--brand); }
+.todo-kind { flex: 0 0 auto; color: var(--brand); font-weight: 600; }
+.todo-link { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .todo-item {
   display: flex;

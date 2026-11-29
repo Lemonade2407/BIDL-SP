@@ -30,6 +30,40 @@ const modifyBrush = ref(4)
 const modifyView = reactive({ scale: 1, tx: 0, ty: 0 })
 const maskCanvasRef = ref<InstanceType<typeof MaskCanvas> | null>(null)
 
+const rejectVisible = ref(false)
+const rejectSaving = ref(false)
+const rejectReason = ref('')
+const rejectFollowUp = ref<'manual' | 're_infer' | 'transfer'>('manual')
+
+const followUpOptions = [
+  { value: 'manual', label: '人工重做', desc: '退回原领取人手工修改标注后重新复核' },
+  { value: 're_infer', label: '重跑推理', desc: '用当前在线模型重新推理后再复核（不复用被驳回结果缓存）' },
+  { value: 'transfer', label: '改派处理', desc: '退回后由管理员改派给其他筛查医生' }
+] as const
+
+async function submitReject() {
+  if (!study.value) return
+  if (!rejectReason.value.trim()) {
+    ElMessage.warning('请填写驳回原因')
+    return
+  }
+  rejectSaving.value = true
+  try {
+    await api.reviewStudy(study.value.id, {
+      decision: 'reject',
+      comment: rejectReason.value.trim(),
+      follow_up: rejectFollowUp.value
+    })
+    rejectVisible.value = false
+    ElMessage.success('已退回，任务进入“已退回”状态并由责任人处理')
+    router.push('/screening/worklist')
+  } catch (error: any) {
+    ElMessage.error(error?.response?.data?.message || '驳回失败')
+  } finally {
+    rejectSaving.value = false
+  }
+}
+
 const currentImage = computed<Image | null>(() => {
   const images = study.value?.images ?? []
   return images[imageIndex.value] ?? images[0] ?? null
@@ -165,17 +199,9 @@ async function review(decision: string) {
     return
   }
   if (decision === 'reject') {
-      const { value } = await ElMessageBox.prompt('请输入驳回原因；本入口将退回人工重做', '驳回检查', {
-      inputPlaceholder: '原因…'
-    })
-    submitting.value = true
-    try {
-        await api.reviewStudy(study.value.id, { decision, comment: value, follow_up: 'manual' })
-        ElMessage.success('已退回，重新领取后请人工修改标注')
-      router.push('/screening/worklist')
-    } finally {
-      submitting.value = false
-    }
+    rejectReason.value = ''
+    rejectFollowUp.value = 'manual'
+    rejectVisible.value = true
     return
   }
   await ElMessageBox.confirm('确认提交复核结论？', '复核确认', { type: 'warning' })
@@ -315,6 +341,26 @@ async function toReport() {
       </el-card>
     </el-card>
 
+    <el-dialog v-model="rejectVisible" title="驳回检查并退回" width="560px" destroy-on-close>
+      <el-form label-width="90px">
+        <el-form-item label="驳回原因" required>
+          <el-input v-model="rejectReason" type="textarea" :rows="3" placeholder="说明问题，退回后责任人可见" />
+        </el-form-item>
+        <el-form-item label="退回处理">
+          <el-radio-group v-model="rejectFollowUp" class="follow-up">
+            <el-radio v-for="opt in followUpOptions" :key="opt.value" :value="opt.value">
+              <span class="opt-label">{{ opt.label }}</span>
+              <small class="muted">{{ opt.desc }}</small>
+            </el-radio>
+          </el-radio-group>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="rejectVisible = false">取消</el-button>
+        <el-button type="danger" :loading="rejectSaving" @click="submitReject">确认退回</el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="modifyVisible" title="修改掩膜" width="920px" destroy-on-close>
       <div class="modify-toolbar">
         <el-radio-group v-model="modifyTool" size="small">
@@ -383,4 +429,7 @@ async function toReport() {
 .modify-toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
 .modify-canvas { position: relative; height: 420px; background: #0f1115; }
 .muted { color: #909399; font-size: 12px; }
+.follow-up { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.follow-up :deep(.el-radio) { height: auto; margin-right: 0; align-items: flex-start; }
+.opt-label { margin-right: 6px; font-weight: 600; }
 </style>

@@ -85,6 +85,7 @@ onMounted(fetch)
             <el-option label="待审核" value="pending_review" />
             <el-option label="已签发" value="signed" />
             <el-option label="已驳回" value="rejected" />
+            <el-option label="已作废" value="voided" />
           </el-select>
         </el-form-item>
         <el-form-item>

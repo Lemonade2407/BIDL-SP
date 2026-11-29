@@ -25,10 +25,8 @@ BIDL-SP 试图解决乳腺影像落地中的四个问题：
 
 | 部分 | 状态 | 说明 |
 |---|---|---|
-| 需求分析 | 已完成 | [需求分析.md](需求分析.md) |
-| 详细设计 | 已完成 | [详细设计.md](详细设计.md) |
-| 接口规范 | 已完成 | [接口规范.md](接口规范.md)，85 个接口 |
-| 分工文档 | 已完成 | [分工.md](分工.md) |
+| 详细设计 | 已完成 | [详细设计.md](详细设计.md)：需求追踪、接口摘要、算法、数据作业层，85 个接口 |
+| 数据作业层 | S0 已实现 | `algo/jobs/`、`deploy/bigdata/`：ODS → 质量门禁 → Spark/Iceberg → ClickHouse；见详细设计第 15 章 |
 | 算法复现包 | 已完成 | 代码、冻结划分、指标与核验脚本已入库；BUSI 与 3 个权重因体积不入 Git，使用说明见 [transunet/README.md](transunet/README.md) |
 | 算法服务（成员 B） | 已完成 | `algo/`：模型注册、推理适配、离线评估、Celery Worker、CLI；`python -m algo.cli --help` |
 | 平台后端（成员 A） | 已实现，待交叉验收 | `backend/`：85 个 API、数据库迁移、数据湖、标注/筛查/报告、JWT/RBAC、审计、Worker 对接 |
@@ -94,10 +92,7 @@ flowchart TB
 ```text
 BIDL-SP/
 ├─ README.md                 # 本文件
-├─ 需求分析.md                # 需求、角色、FR/NFR、验收标准
-├─ 详细设计.md                # 架构、模块、数据模型、算法、前端、部署、测试
-├─ 接口规范.md                # REST API 契约、对象模型、错误码、示例
-├─ 分工.md                    # 3 人团队 WBS、归属、里程碑、协作规范
+├─ 详细设计.md                # 需求追踪、架构、数据模型、接口、算法、部署、数据作业层
 ├─ transunet/                 # 现有算法复现包（可直接运行）
 │  ├─ README.md
 │  ├─ code/                   # models / busi_common / eval_postproc / train_supervised
@@ -160,7 +155,7 @@ cd transunet\code
 python -c "from busi_common import build_index, load_split; print(len(build_index()), load_split()['counts'])"
 ```
 
-期望：`780 {'train': 546, 'val': 118, 'test': 116}`（算法复现包口径）。平台严格 SHA256 去重后的口径为 779 张、545/118/116，见第 11 节与 [待解决问题](docs/待解决问题.md)。
+期望：`780 {'train': 546, 'val': 118, 'test': 116}`（算法复现包口径）。平台严格 SHA256 去重后的口径为 779 张、545/118/116，见第 11 节。
 
 单图完整推理：
 
@@ -200,33 +195,30 @@ python -m algo.cli verify-metrics --output algo/reports/regression.json
 python -m algo.cli evaluate --model s256rgb-seed0 --device cpu
 ```
 
-CLI 输出的 `result` 字段与 [接口规范.md](接口规范.md) 5.5.5 对齐（`mask_rle`、`prob_mean`、`lesion_area_ratio`、`quality_flags`、`elapsed_ms`）。批量/异步调用使用 `algo.worker.tasks:execute_inference`，Celery 启动方式见 6.4。
+CLI 输出的 `result` 字段与详细设计第 5 章接口契约对齐（`mask_rle`、`prob_mean`、`lesion_area_ratio`、`quality_flags`、`elapsed_ms`）。批量/异步调用使用 `algo.worker.tasks:execute_inference`，Celery 启动方式见 6.4。
 
 ### 6.3 平台部署（Docker Compose）
 
 Docker 24+、Compose v2，建议 8 vCPU / 16 GB RAM / 50 GB SSD；在仓库根目录执行：
 
 ```powershell
-# Windows 一键启动（仓库根目录）
-.\start.ps1
-
-# 等价的部署目录入口
+# Windows 一键启动（脚本位于 deploy/ 下）
 .\deploy\start.ps1
 
 # 如果系统禁止运行脚本：
-powershell -ExecutionPolicy Bypass -File .\start.ps1
+powershell -ExecutionPolicy Bypass -File .\deploy\start.ps1
 ```
 
 常用参数：
 
 ```powershell
-.\start.ps1 -SkipFrontend                 # 复用已有 deploy/html
-.\start.ps1 -Build                        # 强制重新构建镜像（默认仅在镜像缺失时构建）
-.\start.ps1 -NoDemo                       # 不创建演示账号
-.\start.ps1 -WithMinio                    # 额外启动 MinIO（对象存储切到 minio）
-.\start.ps1 -ModelRoot D:\BIDL-assets     # 额外注册三份真实权重
-.\start.ps1 -DatasetDir D:\Dataset_BUSI_with_GT  # 额外导入 BUSI
-.\start.ps1 -Down                         # 停止并移除容器（保留数据卷）
+.\deploy\start.ps1 -SkipFrontend                 # 复用已有 deploy/html
+.\deploy\start.ps1 -Build                        # 强制重新构建镜像（默认仅在镜像缺失时构建）
+.\deploy\start.ps1 -NoDemo                       # 不创建演示账号
+.\deploy\start.ps1 -WithMinio                    # 额外启动 MinIO（对象存储切到 minio）
+.\deploy\start.ps1 -ModelRoot D:\BIDL-assets     # 额外注册三份真实权重
+.\deploy\start.ps1 -DatasetDir D:\Dataset_BUSI_with_GT  # 额外导入 BUSI
+.\deploy\start.ps1 -Down                         # 停止并移除容器（保留数据卷）
 ```
 
 Linux/macOS 可手动执行：
@@ -402,12 +394,8 @@ MinIO 用 `mc mirror` 备份各私有桶，凭据在运维端交互配置。恢�
 
 | 文档 | 内容 |
 |---|---|
-| [需求分析.md](需求分析.md) | 背景、角色、场景、用例、约 50 条功能需求、14 条非功能需求、验收标准 |
-| [详细设计.md](详细设计.md) | 架构、模块、24 张表、接口摘要、算法、前端、安全、部署、测试、追踪矩阵 |
-| [接口规范.md](接口规范.md) | `/api/v1` 通用约定、85 个接口、对象模型、错误码、请求示例 |
-| [分工.md](分工.md) | 3 人角色、12 个工作包、模块归属、里程碑、协作规范、交叉备份 |
-| [docs/待解决问题.md](docs/待解决问题.md) | 当前问题、优先级、验收标准与处理记录 |
-| [docs/evidence/](docs/evidence) | 后端、BUSI、Compose、真实 E2E 证据 |
+| [详细设计.md](详细设计.md) | 架构、模块、24 张表、85 个接口、算法、前端、安全、部署、测试、需求追踪、数据作业层 |
+| [docs/evidence/](docs/evidence) | BUSI、后端测试、Compose、Spark UI 证据 |
 | [transunet/README.md](transunet/README.md) | 算法包使用说明、权重身份、已知坑 |
 
 ---
@@ -456,7 +444,7 @@ cd frontend && npm run type-check && npm run build
 - 筛查—报告—PDF 全链路可演示，RBAC 与审计通过。
 - 全站与报告固定展示免责声明。
 
-完整清单见 [需求分析.md](需求分析.md) 第 8 章与 [分工.md](分工.md) 第 10 章。
+完整清单见本文件第 11 节与详细设计第 12 章追踪矩阵。
 
 ---
 
@@ -493,10 +481,10 @@ BUSI 约 2 GB、单权重约 421 MB。当前本地工作区为便于复现已包
 
 ## 14. 贡献与分工
 
-3 人团队分工、工作包、评审矩阵与交叉备份见 [分工.md](分工.md)。协作约定：
+3 人团队分工、评审矩阵与交叉备份见详细设计第 14 章。协作约定：
 
 - `main` 受保护，`dev` 集成，`feat/<模块>-<描述>` 开发；
-- PR 至少 1 人评审，接口变更先改 [接口规范.md](接口规范.md)；
+- PR 至少 1 人评审，接口变更先改详细设计第 5 章；
 - 数据与权重不进 Git，文档与代码同 PR 更新；
 - 完成定义：代码 + 测试 + 文档 + 评审 + 可演示。
 
@@ -514,7 +502,7 @@ BUSI 约 2 GB、单权重约 421 MB。当前本地工作区为便于复现已包
 - 后端运行、数据/模型初始化、Compose 部署、故障处理与备份见本文件第 6.3–6.7 节
 - [真实 BUSI 导入与冻结证据](docs/evidence/busi-acceptance.json)
 - [后端测试与 Compose 证据](docs/evidence/backend-tests.xml)、[compose-ci.json](docs/evidence/compose-ci.json)
-- [2026-11-21 流程回程交付与 C 联调说明](docs/evidence/member-a-workflow-handoff.md)：通知、冻结补标、报告修订/作废、筛查退回、任务回收与质量统计。当前接口清单 85 项。
+- 流程回程（通知、冻结补标、报告修订/作废、筛查退回、任务回收与质量统计）实现见详细设计第 14 章，当前接口清单 85 项。
 - 本次升级含迁移 `0006_workflow_loops`。已有部署先备份数据库，正常执行 `alembic -c backend/alembic.ini upgrade head` 并更新 API/Worker/Beat；Compose init 会自动迁移，不需要清库或删除数据卷。
 - 人工任务超时配置：`ANNOTATION_SLA_HOURS=48`、`SCREENING_SLA_HOURS=24`、`TASK_RELEASE_GRACE_HOURS=24`。先预警，再从预警时间起计算宽限期；保留双人任务中已提交的内容。
 - WP-19 回程界面和 WP-20 页面 E2E 由 C 接入；本次新增后端接口与原有前端兼容调整不替代 C 的页面交付。

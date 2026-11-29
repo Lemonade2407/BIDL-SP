@@ -1,0 +1,18 @@
+{
+  "id": "app-20261125071850-0008",
+  "name": "bidlsp_dws",
+  "attempts": [
+    {
+      "startTime": "2026-11-25T07:18:47.688GMT",
+      "endTime": "1969-12-31T23:59:59.999GMT",
+      "lastUpdated": "2026-11-25T07:18:47.688GMT",
+      "duration": 48892,
+      "sparkUser": "root",
+      "completed": false,
+      "appSparkVersion": "3.5.3",
+      "endTimeEpoch": -1,
+      "lastUpdatedEpoch": 1795591127688,
+      "startTimeEpoch": 1795591127688
+    }
+  ]
+}

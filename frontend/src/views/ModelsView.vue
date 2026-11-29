@@ -229,6 +229,20 @@ async function convertBatch(batch: InferenceBatch) {
   }
 }
 
+async function retryBatch(batch: InferenceBatch) {
+  try {
+    const resp = await api.retryInferenceBatch(batch.id) as { data: { retried: number; in_flight: number } }
+    if (resp.data.retried) {
+      ElMessage.success(`已重投 ${resp.data.retried} 个失败子任务`)
+      pollBatch(batch)
+    } else {
+      ElMessage.info('没有可重试的失败子任务')
+    }
+  } catch (error: any) {
+    ElMessage.error(error?.response?.data?.message || '重试失败')
+  }
+}
+
 onMounted(load)
 </script>
 
@@ -260,6 +274,22 @@ onMounted(load)
         </el-table-column>
         <el-table-column label="HD95(px)" width="110">
           <template #default="{ row }">{{ metric(row, 'hd95') }}</template>
+        </el-table-column>
+        <el-table-column label="指标来源" width="130">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.metrics_source === 'platform_eval' ? 'success' : 'info'">
+              {{ row.metrics_source === 'platform_eval' ? '平台评估' : '注册登记' }}
+            </el-tag>
+            <el-tag
+              v-if="row.regression?.result"
+              size="small"
+              :type="row.regression.result === 'PASS' ? 'success' : 'danger'"
+              style="margin-left: 4px"
+            >{{ row.regression.result }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="评估时间" width="170">
+          <template #default="{ row }">{{ (row.evaluated_at || '—').slice(0, 19).replace('T', ' ') }}</template>
         </el-table-column>
         <el-table-column prop="weights_sha256" label="权重 SHA256" show-overflow-tooltip />
         <el-table-column label="操作" width="120">
@@ -316,7 +346,7 @@ onMounted(load)
             <span class="muted">成功 {{ row.succeeded }} / 失败 {{ row.failed }} / 共 {{ row.total }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="160">
+        <el-table-column label="操作" width="230">
           <template #default="{ row }">
             <el-button
               size="small"
@@ -324,6 +354,13 @@ onMounted(load)
               :loading="converting === row.id"
               @click="convertBatch(row)"
             >转标注草稿</el-button>
+            <el-button
+              v-if="row.failed > 0"
+              size="small"
+              type="warning"
+              plain
+              @click="retryBatch(row)"
+            >重试失败项</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -372,7 +409,9 @@ onMounted(load)
           </el-select>
         </el-form-item>
       </el-form>
-      <div class="muted" style="font-size: 12px">评估在冻结测试集上运行，结果写入评估列表，不会覆盖模型登记指标。</div>
+      <div class="muted" style="font-size: 12px">
+        评估在冻结测试集上运行，成功后指标与回归结论会回写为该版本的平台指标（指标来源变为“平台评估”），并作为启用门禁依据。
+      </div>
       <template #footer>
         <el-button @click="evalVisible = false">取消</el-button>
         <el-button type="primary" :loading="evalSaving" @click="submitEvaluation">开始评估</el-button>

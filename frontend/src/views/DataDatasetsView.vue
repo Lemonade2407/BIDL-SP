@@ -28,6 +28,33 @@ const classOptions: { value: ClassLabel; label: string }[] = [
 
 const frozenVersions = computed(() => versions.value.filter((v) => v.status === 'frozen'))
 
+const gapVisible = ref(false)
+const gapVersion = ref<DatasetVersion | null>(null)
+const gap = ref<{
+  missing_approved_count: number
+  missing_approved_sample: { image_id: string; relative_path: string; class_label: string }[]
+  missing_mask_count: number
+} | null>(null)
+const gapGenerating = ref(false)
+
+async function generateGapTasks() {
+  if (!gapVersion.value) return
+  gapGenerating.value = true
+  try {
+    const resp = await api.batchCreateAnnotationTasks({
+      dataset_version_id: gapVersion.value.id,
+      only_missing_approved: true
+    }) as { data: { created: number; existing: number; skipped: number } }
+    ElMessage.success(`已创建 ${resp.data.created} 个补标任务，复用 ${resp.data.existing} 个进行中的任务`)
+    gapVisible.value = false
+    router.push('/annotation/tasks')
+  } catch (error: any) {
+    ElMessage.error(error?.response?.data?.message || '生成补标任务失败')
+  } finally {
+    gapGenerating.value = false
+  }
+}
+
 onMounted(async () => {
   const r1 = await api.getDatasets()
   datasets.value = (r1 as { data: Dataset[] }).data
@@ -37,9 +64,20 @@ onMounted(async () => {
 
 async function freeze(v: DatasetVersion) {
   if (v.status === 'frozen') return
-  await api.freezeDatasetVersion(v.id)
-  ElMessage.success('版本已冻结')
-  v.status = 'frozen'
+  try {
+    await api.freezeDatasetVersion(v.id)
+    ElMessage.success('版本已冻结')
+    v.status = 'frozen'
+  } catch (error: any) {
+    const body = error?.response?.data
+    if (body?.code === 'DATASET_GAP' && body.details) {
+      gapVersion.value = v
+      gap.value = body.details
+      gapVisible.value = true
+      return
+    }
+    ElMessage.error(body?.message || '冻结失败')
+  }
 }
 
 async function archive(v: DatasetVersion) {
@@ -159,6 +197,36 @@ async function createTasks() {
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="submitting" @click="createTasks">创建</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="gapVisible" title="冻结未通过：存在数据缺口" width="660px">
+      <div v-if="gap">
+        <el-alert
+          type="warning"
+          :closable="false"
+          show-icon
+          :title="`缺少已通过标注的影像 ${gap.missing_approved_count} 张；缺少掩膜文件 ${gap.missing_mask_count} 张`"
+          description="冻结失败不会修改任何数据。补齐后可再次冻结，划分口径与不可变约束不变。"
+        />
+        <el-table
+          v-if="gap.missing_approved_sample.length"
+          :data="gap.missing_approved_sample"
+          size="small"
+          border
+          style="margin-top: 12px"
+        >
+          <el-table-column prop="relative_path" label="相对路径" show-overflow-tooltip />
+          <el-table-column prop="class_label" label="类别" width="100" />
+          <el-table-column prop="image_id" label="影像 ID" width="130" show-overflow-tooltip />
+        </el-table>
+        <div class="muted" style="margin-top: 8px; font-size: 12px">
+          列表最多展示 100 条。一键补标会为缺口影像创建标注任务，已存在未完成任务的影像自动复用。
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="gapVisible = false">稍后处理</el-button>
+        <el-button type="primary" :loading="gapGenerating" @click="generateGapTasks">一键生成补标任务</el-button>
       </template>
     </el-dialog>
   </div>

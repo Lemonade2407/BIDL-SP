@@ -8,7 +8,12 @@ const overview = ref<any>(null)
 const ann = ref<any>(null)
 const models = ref<any>(null)
 const screening = ref<any>(null)
+const quality = ref<any>(null)
 const range = ref<[string, string] | null>(null)
+
+function pct(fraction: { rate?: number } | undefined) {
+  return fraction ? `${((fraction.rate ?? 0) * 100).toFixed(1)}%` : '—'
+}
 
 function isoBounds(): { from?: string; to?: string } {
   if (!range.value) return {}
@@ -26,6 +31,7 @@ async function load() {
   overview.value = ((await api.getStatsOverview()) as { data: any }).data
   ann.value = ((await api.getStatsAnnotations()) as { data: any }).data
   models.value = ((await api.getStatsModels()) as { data: any }).data
+  quality.value = ((await api.getStatsQuality()) as { data: any }).data
   await loadScreening()
 }
 
@@ -58,6 +64,12 @@ function exportCsv() {
     ['参考阳性', s.positive],
     ['参考阴性', s.negative],
     ['平均复核秒数', s.avg_review_seconds],
+    ['标注驳回率', pct(quality.value?.annotation_rejection)],
+    ['报告驳回率', pct(quality.value?.report_rejection)],
+    ['预标注采纳率', pct(quality.value?.preannotation_adoption)],
+    ['双人标注仲裁率', pct(quality.value?.arbitration)],
+    ['逾期未释放任务', quality.value?.overdue_tasks ?? ''],
+    ['筛查退回次数', quality.value?.screen_returns ?? ''],
     ['说明', s.definition]
   ]
   for (const [key, value] of Object.entries(s.by_status ?? {})) rows.push([`任务状态 ${key}`, value as number])
@@ -96,6 +108,21 @@ onMounted(load)
       <template #header>模型指标（3 种子均值 ± 标准差）</template>
       <MetricChart v-if="models" :variants="models.versions" />
     </el-card>
+    <el-card shadow="never" style="margin-top: 16px">
+      <template #header>质量回流</template>
+      <div v-if="quality">
+        <el-row :gutter="16">
+          <el-col :span="4"><div class="q-num">{{ pct(quality.annotation_rejection) }}</div><div class="lbl">标注驳回率</div></el-col>
+          <el-col :span="4"><div class="q-num">{{ pct(quality.report_rejection) }}</div><div class="lbl">报告驳回率</div></el-col>
+          <el-col :span="4"><div class="q-num">{{ pct(quality.preannotation_adoption) }}</div><div class="lbl">预标注采纳率</div></el-col>
+          <el-col :span="4"><div class="q-num">{{ pct(quality.arbitration) }}</div><div class="lbl">双人标注仲裁率</div></el-col>
+          <el-col :span="4"><div class="q-num">{{ quality.overdue_tasks }}</div><div class="lbl">逾期未释放任务</div></el-col>
+          <el-col :span="4"><div class="q-num">{{ quality.average_screen_returns.toFixed(2) }}</div><div class="lbl">平均退回次数</div></el-col>
+        </el-row>
+        <div class="def muted" style="margin-top: 8px">{{ quality.definition }}</div>
+      </div>
+      <el-empty v-else description="暂无质量数据" :image-size="60" />
+    </el-card>
     <el-row :gutter="16" style="margin-top: 16px">
       <el-col :span="12">
         <el-card shadow="never">
@@ -127,6 +154,7 @@ onMounted(load)
 .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
 .page-title { margin: 0; }
 .num { font-size: 26px; font-weight: 700; }
+.q-num { font-size: 22px; font-weight: 700; color: var(--brand); }
 .lbl { color: #909399; margin-top: 4px; }
 .def { font-size: 12px; margin-bottom: 8px; }
 .muted { color: #909399; }

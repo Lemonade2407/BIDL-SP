@@ -1,16 +1,25 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { computed, ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { Report, ReportContent } from '@/types'
 import * as api from '@/api'
+import { useAuthStore } from '@/stores/auth'
 import ReportEditor from '@/components/ReportEditor.vue'
 import StatusTag from '@/components/StatusTag.vue'
 
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
 const report = ref<Report | null>(null)
 const pdfLoading = ref(false)
+
+const isAdmin = computed(() => auth.hasRole('admin'))
+const canRevise = computed(() => {
+  const current = report.value
+  if (!current) return false
+  return ['rejected', 'voided'].includes(current.status) && (isAdmin.value || current.author?.id === auth.user?.id)
+})
 
 onMounted(async () => {
   const resp = await api.getReport(route.params.id as string)
@@ -51,7 +60,25 @@ async function sign() {
 async function reject() {
   const { value } = await ElMessageBox.prompt('请输入驳回原因', '驳回报告', { inputPlaceholder: '原因…' })
   const resp = await api.signReport(report.value!.id, { decision: 'reject', comment: value }) as { data: Report }
-  ElMessage.success('已驳回')
+  ElMessage.success('已驳回，驳回记录将保留在原版本')
+  report.value = resp.data
+}
+
+async function revise() {
+  const resp = await api.createReportRevision(report.value!.id) as { data: Report }
+  ElMessage.success('已创建修订版草稿')
+  report.value = resp.data
+  router.replace(`/reports/${resp.data.id}`)
+}
+
+async function voidReport() {
+  const { value } = await ElMessageBox.prompt(
+    '作废后原 PDF 只读留档，检查回到待处理，需要新建更正版重新签发。请填写作废原因',
+    '作废报告',
+    { inputPlaceholder: '作废原因…', inputValidator: (v) => (v && v.trim() ? true : '必须填写作废原因') }
+  )
+  const resp = await api.voidReport(report.value!.id, value) as { data: Report }
+  ElMessage.success('报告已作废')
   report.value = resp.data
 }
 
@@ -97,8 +124,37 @@ async function exportPdf(mode: 'download' | 'print') {
           <el-button v-if="report.status === 'draft'" type="primary" @click="submit">提交审核</el-button>
           <el-button v-if="report.status === 'pending_review'" type="success" @click="sign">签发</el-button>
           <el-button v-if="report.status === 'pending_review'" type="danger" @click="reject">驳回</el-button>
+          <el-button v-if="canRevise" type="primary" @click="revise">新建修订版</el-button>
+          <el-button v-if="isAdmin && report.status === 'signed'" type="danger" plain @click="voidReport">作废</el-button>
         </div>
       </div>
+      <el-alert
+        v-if="report.status === 'rejected'"
+        type="error"
+        :closable="false"
+        show-icon
+        style="margin-top: 10px"
+        :title="`审核驳回：${report.review_comment || '未填写意见'}`"
+        :description="`驳回人 ${report.reviewer?.display_name || '—'} · ${report.rejected_at || ''}。原版本只读留档，请新建修订版后重新提交。`"
+      />
+      <el-alert
+        v-if="report.status === 'voided'"
+        type="warning"
+        :closable="false"
+        show-icon
+        style="margin-top: 10px"
+        :title="`报告已作废：${report.void_reason || '未填写原因'}`"
+        :description="`作废时间 ${report.voided_at || '—'}，检查已回到待处理；请新建更正版重新签发。`"
+      />
+      <el-alert
+        v-if="report.status === 'signed'"
+        type="success"
+        :closable="false"
+        show-icon
+        style="margin-top: 10px"
+        :title="'报告已签发，内容只读'"
+        :description="`签发人 ${report.reviewer?.display_name || '—'} · ${report.signed_at || ''}；如需更正请由管理员作废后新建修订版。`"
+      />
       <el-divider />
       <ReportEditor :content="report.content" :readonly="report.status !== 'draft'" @update:content="onContent" />
       <div class="disclaimer" style="margin-top: 12px">

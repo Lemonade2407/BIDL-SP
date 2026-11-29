@@ -91,6 +91,17 @@ export function createAnnotationTasks(payload: {
 }) {
   return http.post('/annotation-tasks', payload)
 }
+export function batchCreateAnnotationTasks(payload: {
+  image_ids?: string[]
+  dataset_id?: string
+  dataset_version_id?: string
+  class_labels?: string[]
+  only_missing_approved?: boolean
+  priority?: number
+  required_annotators?: number
+}) {
+  return http.post('/annotation-tasks/batch', payload)
+}
 export function claimAnnotationTask(id: string) {
   return http.post(`/annotation-tasks/${id}/claim`)
 }
@@ -167,6 +178,9 @@ export function getInferenceBatch(id: string) {
 }
 export function batchToAnnotations(id: string) {
   return http.post(`/inference-batches/${id}/to-annotations`)
+}
+export function retryInferenceBatch(id: string) {
+  return http.post(`/inference-batches/${id}/retry`)
 }
 
 // ---- 筛查 ----
@@ -259,8 +273,31 @@ export function submitReport(id: string) {
 export function signReport(id: string, payload: { decision: string; comment?: string }) {
   return http.post(`/reports/${id}/sign`, payload)
 }
+export function createReportRevision(id: string, content?: ReportContent) {
+  return http.post(`/reports/${id}/revisions`, content ? { content } : {})
+}
+export function voidReport(id: string, reason: string) {
+  return http.post(`/reports/${id}/void`, { reason })
+}
 export function getReportPdf(id: string) {
   return http.get(`/reports/${id}/pdf`, { responseType: 'blob' })
+}
+
+// ---- 通知与待办 ----
+export function getNotifications(params: { page?: number; page_size?: number; unread?: boolean } = {}) {
+  return http.get('/notifications', { params })
+}
+export function getUnreadCount() {
+  return http.get('/notifications/unread-count')
+}
+export function readNotification(id: string) {
+  return http.post(`/notifications/${id}/read`)
+}
+export function readAllNotifications() {
+  return http.post('/notifications/read-all')
+}
+export function getTodos() {
+  return http.get('/todos')
 }
 
 // ---- 统计 ----
@@ -275,6 +312,9 @@ export function getStatsModels() {
 }
 export function getStatsScreening(params: { from?: string; to?: string } = {}) {
   return http.get('/stats/screening', { params })
+}
+export function getStatsQuality() {
+  return http.get('/stats/quality')
 }
 
 // ---- 审计 ----

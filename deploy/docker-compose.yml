@@ -1,4 +1,4 @@
-name: bidlsp
+﻿name: bidlsp
 
 # 默认使用本地对象存储（共享卷），不依赖 MinIO 镜像构建。
 # 如需 MinIO：设置 STORAGE_BACKEND=minio 并执行 docker compose --profile minio up -d
@@ -128,8 +128,138 @@ services:
       api: {condition: service_healthy}
     restart: unless-stopped
 
+  # ============ 数据作业面（profile: bigdata） ============
+  # 目的：把批量推理/ETL 从单进程 Celery 升级为可编排、可回放、可追溯的数据作业。
+  # 启动核心：docker compose --profile bigdata up -d
+  # 可选编排：再加 --profile orchestrator 启用 Airflow（镜像约 1.3 GB，网络差时可后补）
+  # 存储：warehouse 与 ODS 落宿主 .runtime/lake（bind mount），不依赖 MinIO；
+  #       宿主与容器看到同一份文件，S1（Pandas/DuckDB）可离线交叉校验。
+  #       待对象存储镜像可用时，改 CATALOG_WAREHOUSE 与 io-impl 即可切回 S3，作业代码不变。
+  # 停止：docker compose --profile bigdata down（不影响业务面）
+  # 档位：8C/16T + 32 GB 笔记本（推荐档）。核心 profile 内存上限 6.5 GB、CPU 4 核，
+  #       叠加业务面约 3.5 GB 后仍在 Docker Desktop(WSL2) 默认 ~15.6 GB 以内。
+  # 16 GB 机器请改用单机湖仓（DuckDB/Polars + Parquet + Dagster），不要直接启用本 profile。
+
+  iceberg-rest:
+    # 当前 Spark 使用 hadoop catalog + 本地 warehouse，无需 REST 服务；
+    # 只有切回 S3/REST 多引擎形态时才启用：--profile catalog
+    profiles: ["catalog"]
+    image: tabulario/iceberg-rest:1.6.0
+    environment:
+      CATALOG_WAREHOUSE: file:///opt/bidl/lake/warehouse
+      CATALOG_IO__IMPL: org.apache.iceberg.hadoop.HadoopFileIO
+    volumes:
+      - ../.runtime/lake:/opt/bidl/lake
+    ports: ["127.0.0.1:8181:8181"]
+    mem_limit: 512m
+    cpus: 0.5
+    restart: unless-stopped
+
+  spark-master:
+    profiles: ["bigdata"]
+    build: {context: .., dockerfile: deploy/bigdata/spark.Dockerfile}
+    command:
+      - /opt/spark/bin/spark-class
+      - org.apache.spark.deploy.master.Master
+      - --host
+      - spark-master
+      - --port
+      - "7077"
+      - --webui-port
+      - "8082"
+    environment: &spark-env
+      BIDL_DATABASE_URL: postgresql+psycopg://bidl:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/bidlsp
+      PYTHONPATH: /opt/bidl
+    user: "0:0"
+    volumes:
+      - ./bigdata/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
+      - spark-data:/opt/spark/work
+      - ../.runtime/lake:/opt/bidl/lake
+      - ../algo:/opt/bidl/algo:ro
+    ports: ["127.0.0.1:7077:7077", "127.0.0.1:8082:8082"]
+    mem_limit: 1536m
+    cpus: 1.0
+    restart: unless-stopped
+
+  spark-worker:
+    profiles: ["bigdata"]
+    build: {context: .., dockerfile: deploy/bigdata/spark.Dockerfile}
+    command:
+      - /opt/spark/bin/spark-class
+      - org.apache.spark.deploy.worker.Worker
+      - spark://spark-master:7077
+      - --webui-port
+      - "8083"
+      - --cores
+      - "2"
+      - --memory
+      - "2g"
+    environment: *spark-env
+    user: "0:0"
+    depends_on:
+      spark-master: {condition: service_started}
+    volumes:
+      - ./bigdata/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
+      - spark-data:/opt/spark/work
+      - ../.runtime/lake:/opt/bidl/lake
+    ports: ["127.0.0.1:8083:8083"]
+    mem_limit: 3g
+    cpus: 2.0
+    restart: unless-stopped
+
+  airflow:
+    profiles: ["orchestrator"]
+    # Airflow 基础镜像较大（约 1.3 GB），网络不稳定时先用 run_pipeline.ps1 顺序执行同一套步骤。
+    build: {context: .., dockerfile: deploy/bigdata/airflow.Dockerfile}
+    command: ["standalone"]
+    environment:
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/dags
+      AIRFLOW__CORE__PARALLELISM: "4"
+      AIRFLOW__WEBSERVER__WORKERS: "1"
+      BIDL_DATABASE_URL: postgresql+psycopg://bidl:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/bidlsp
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-bidlsp}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD}
+      AWS_REGION: us-east-1
+      SPARK_MASTER: spark://spark-master:7077
+      CATALOG_URI: http://iceberg-rest:8181
+      PYTHONPATH: /opt/bidl
+    volumes:
+      - airflow-data:/opt/airflow
+      - ./bigdata/dags:/opt/airflow/dags:ro
+      - ../algo:/opt/bidl/algo:ro
+      - ../.runtime/lake:/opt/bidl/lake
+    depends_on:
+      db: {condition: service_healthy}
+      spark-master: {condition: service_started}
+      iceberg-rest: {condition: service_started}
+      clickhouse: {condition: service_started}
+    ports: ["127.0.0.1:8081:8080"]
+    mem_limit: 3g
+    cpus: 1.5
+    restart: unless-stopped
+
+  clickhouse:
+    profiles: ["bigdata"]
+    image: clickhouse/clickhouse-server:24.8-alpine
+    environment:
+      CLICKHOUSE_DB: bidlsp_dws
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ulimits:
+      nofile: {soft: 262144, hard: 262144}
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - ./bigdata/clickhouse/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports: ["127.0.0.1:8123:8123", "127.0.0.1:9009:9000"]
+    mem_limit: 1536m
+    cpus: 1.0
+    restart: unless-stopped
+
 volumes:
   postgres-data:
   redis-data:
   runtime-data:
   minio-data:
+  airflow-data:
+  clickhouse-data:
+  spark-data:

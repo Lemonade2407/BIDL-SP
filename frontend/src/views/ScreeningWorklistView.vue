@@ -25,6 +25,12 @@ const reassignUserId = ref('')
 const candidates = ref<User[]>([])
 const reassigning = ref(false)
 
+const followUpText: Record<string, string> = {
+  re_infer: '重跑推理',
+  manual: '人工重做',
+  transfer: '改派'
+}
+
 async function fetch() {
   loading.value = true
   try {
@@ -52,8 +58,12 @@ function isMine(t: ScreenTask) {
 }
 
 async function claim(t: ScreenTask) {
-  await api.claimScreenTask(t.id)
-  ElMessage.success('已领取检查')
+  const resp = await api.claimScreenTask(t.id) as { data: { status: string } }
+  if (resp.data?.status === 'returned') {
+    ElMessage.success('已重新发起推理，完成后再领取')
+  } else {
+    ElMessage.success('已领取检查')
+  }
   fetch()
 }
 
@@ -122,6 +132,7 @@ onMounted(fetch)
           <el-select v-model="status" placeholder="状态" clearable style="width: 160px" @change="page = 1; fetch()">
             <el-option label="待处理" value="pending" />
             <el-option label="进行中" value="in_progress" />
+            <el-option label="已退回" value="returned" />
             <el-option label="已完成" value="done" />
           </el-select>
         </el-form-item>
@@ -139,8 +150,24 @@ onMounted(fetch)
         <el-table-column label="设备" width="140">
           <template #default="{ row }">{{ row.device || '—' }}</template>
         </el-table-column>
-        <el-table-column label="状态" width="110">
-          <template #default="{ row }"><StatusTag :status="row.status" /></template>
+        <el-table-column label="状态" width="140">
+          <template #default="{ row }">
+            <el-space :size="4">
+              <StatusTag :status="row.status" />
+              <el-tag v-if="row.overdue_at" type="danger" size="small" effect="plain">逾期</el-tag>
+            </el-space>
+          </template>
+        </el-table-column>
+        <el-table-column label="退回原因" min-width="180">
+          <template #default="{ row }">
+            <span v-if="row.status === 'returned' || row.return_reason">
+              {{ row.return_reason || '—' }}
+              <el-tag v-if="row.follow_up" size="small" effect="plain" style="margin-left: 4px">
+                {{ followUpText[row.follow_up] ?? row.follow_up }}
+              </el-tag>
+            </span>
+            <span v-else class="muted">—</span>
+          </template>
         </el-table-column>
         <el-table-column prop="priority" label="优先级" width="80" />
         <el-table-column label="领取人" width="120">
@@ -149,6 +176,7 @@ onMounted(fetch)
         <el-table-column label="操作" width="260">
           <template #default="{ row }">
             <el-button v-if="canManage && row.status === 'pending'" size="small" type="primary" @click="claim(row)">领取</el-button>
+            <el-button v-if="row.status === 'returned'" size="small" type="warning" @click="claim(row)">处理退回</el-button>
             <el-button v-if="canManage && row.status === 'in_progress'" size="small" @click="open(row)">进入复核</el-button>
             <el-button v-if="row.status === 'done'" size="small" @click="open(row)">查看</el-button>
             <el-button
@@ -192,4 +220,5 @@ onMounted(fetch)
 <style scoped>
 .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
 .page-title { margin: 0; }
+.muted { color: #909399; }
 </style>

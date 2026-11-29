@@ -1,17 +1,86 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import {
-  ArrowDown, Cpu, DataAnalysis, DataBoard, Document, DocumentChecked, EditPen, Files, Picture,
+  ArrowDown, Bell, Cpu, DataAnalysis, DataBoard, Document, DocumentChecked, EditPen, Files, Picture,
   Search, SwitchButton, UploadFilled, User, View
 } from '@element-plus/icons-vue'
+import type { NotificationItem } from '@/types'
+import * as api from '@/api'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
+
+const notices = ref<NotificationItem[]>([])
+const unread = ref(0)
+const noticeVisible = ref(false)
+const noticeLoading = ref(false)
+let timer: number | undefined
+
+const noticeLabels: Record<string, string> = {
+  'annotation.pending_review': '待审核标注',
+  'annotation.rejected': '标注被驳回',
+  'report.pending_sign': '待签发报告',
+  'report.rejected': '报告被驳回',
+  'report.voided': '报告被作废',
+  'screen.returned': '检查被退回',
+  'task.failed': '任务失败',
+  'task.overdue': '任务逾期',
+  'task.released': '任务已释放',
+  'dataset.gap': '数据集缺口'
+}
+
+async function refreshUnread() {
+  try {
+    const resp = await api.getUnreadCount() as { data: { count: number } }
+    unread.value = resp.data.count
+  } catch {
+    /* 顶栏通知不可用时不阻断主流程 */
+  }
+}
+
+async function loadNotices() {
+  noticeLoading.value = true
+  try {
+    const resp = await api.getNotifications({ page_size: 20 }) as { data: NotificationItem[] }
+    notices.value = resp.data
+  } finally {
+    noticeLoading.value = false
+  }
+}
+
+async function openNotice(item: NotificationItem) {
+  if (!item.read_at) {
+    try {
+      await api.readNotification(item.id)
+      item.read_at = new Date().toISOString()
+      unread.value = Math.max(0, unread.value - 1)
+    } catch {
+      /* 已读失败不阻断跳转 */
+    }
+  }
+  noticeVisible.value = false
+  if (item.link) router.push(item.link)
+}
+
+async function readAll() {
+  await api.readAllNotifications()
+  unread.value = 0
+  notices.value = notices.value.map((item) => ({ ...item, read_at: item.read_at ?? new Date().toISOString() }))
+}
+
+onMounted(() => {
+  refreshUnread()
+  timer = window.setInterval(refreshUnread, 30000)
+})
+
+onBeforeUnmount(() => {
+  if (timer) window.clearInterval(timer)
+})
 
 interface MenuItem { path: string; label: string; icon: Component; roles?: string[] }
 
@@ -79,6 +148,43 @@ const roleText: Record<string, string> = {
           <span class="head-title">{{ currentLabel }}</span>
         </div>
         <div class="head-right">
+          <el-popover
+            v-model:visible="noticeVisible"
+            placement="bottom-end"
+            :width="380"
+            trigger="click"
+            @show="loadNotices"
+          >
+            <template #reference>
+              <button class="bell" type="button" :title="unread ? `${unread} 条未读通知` : '通知'">
+                <el-badge :value="unread" :hidden="!unread" :max="99">
+                  <el-icon class="bell-icon"><Bell /></el-icon>
+                </el-badge>
+              </button>
+            </template>
+            <div class="notice-head">
+              <span>通知</span>
+              <el-button v-if="unread" link type="primary" size="small" @click="readAll">全部已读</el-button>
+            </div>
+            <div v-loading="noticeLoading" class="notice-list">
+              <button
+                v-for="n in notices"
+                :key="n.id"
+                class="notice-item"
+                :class="{ unread: !n.read_at }"
+                type="button"
+                @click="openNotice(n)"
+              >
+                <span class="notice-top">
+                  <span class="notice-type">{{ noticeLabels[n.type] ?? n.type }}</span>
+                  <span class="notice-time">{{ (n.created_at || '').slice(0, 16).replace('T', ' ') }}</span>
+                </span>
+                <span class="notice-title">{{ n.title }}</span>
+                <span v-if="n.body" class="notice-body">{{ n.body }}</span>
+              </button>
+              <el-empty v-if="!notices.length && !noticeLoading" description="暂无通知" :image-size="48" />
+            </div>
+          </el-popover>
           <div class="head-badge"><span class="status-dot" />系统在线</div>
           <el-dropdown trigger="click">
             <span class="user">
@@ -247,6 +353,56 @@ const roleText: Record<string, string> = {
 .head-title { color: var(--ink); font-size: 18px; font-weight: 700; letter-spacing: 0.2px; }
 
 .head-right { display: flex; align-items: center; gap: 18px; }
+
+.bell {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border: 1px solid #d9ebe7;
+  border-radius: 12px;
+  background: #f4fbf9;
+  color: #4b6f6a;
+  cursor: pointer;
+  transition: border-color 0.2s ease, color 0.2s ease;
+}
+
+.bell:hover { border-color: var(--accent); color: var(--brand); }
+.bell-icon { font-size: 17px; }
+
+.notice-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #eef3f2;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.notice-list { max-height: 360px; overflow-y: auto; padding-top: 6px; }
+
+.notice-item {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+
+.notice-item:hover { background: #f4fbf9; }
+.notice-item.unread { background: rgba(45, 212, 191, 0.08); }
+.notice-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.notice-type { color: var(--brand); font-size: 11px; font-weight: 650; }
+.notice-time { color: #94a3b8; font-size: 10.5px; }
+.notice-title { color: var(--ink); font-size: 12.5px; font-weight: 550; }
+.notice-body { color: var(--muted); font-size: 11.5px; line-height: 1.4; }
 
 .head-badge {
   display: flex;
